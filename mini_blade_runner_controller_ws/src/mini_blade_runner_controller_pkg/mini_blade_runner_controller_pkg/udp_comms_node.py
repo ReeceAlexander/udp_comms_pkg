@@ -19,20 +19,15 @@ class CmdVelBridge(Node):
         super().__init__("mini_br_cmd_vel_bridge")
 
         self.declare_parameter("rpm_cap", 60.0)
-        self.declare_parameter("ramp_rpm_per_s", 30.0)
 
         self.cap = float(self.get_parameter("rpm_cap").value)
-        self.ramp = float(self.get_parameter("ramp_rpm_per_s").value)
         if not 0.0 < self.cap <= self.FULL_SCALE_RPM:
             raise ValueError("rpm_cap must be greater than 0 and at most 60")
-        if not math.isfinite(self.ramp) or self.ramp <= 0.0:
-            raise ValueError("ramp_rpm_per_s must be finite and positive")
 
         self.sock = None
         self.link_ready = False
         self.fault_reported = False
         self.target = self.ZERO
-        self.output = self.ZERO
 
         self.sub = self.create_subscription(
             Twist, "/cmd_vel", self.on_twist, QoSProfile(depth=1)
@@ -66,7 +61,6 @@ class CmdVelBridge(Node):
         turn = msg.angular.z
         if not math.isfinite(forward) or not math.isfinite(turn):
             self.target = self.ZERO
-            self.output = self.ZERO
             self.get_logger().warning("Invalid Twist; commanding zero RPM")
             return
 
@@ -81,13 +75,7 @@ class CmdVelBridge(Node):
         self.target = (left / scale, -right / scale)
 
     def send_drive(self):
-        # Advance both outputs together while limiting their change per tick.
-        delta = tuple(t - o for t, o in zip(self.target, self.output))
-        step = self.ramp * self.PERIOD_S
-        scale = max(1.0, max(abs(d) for d in delta) / step)
-        self.output = tuple(o + d / scale for o, d in zip(self.output, delta))
-
-        left, right = self.output
+        left, right = self.target
         packet = f"V1,DRIVE,0,{left:.2f},{right:.2f}".encode("ascii")
 
         try:
@@ -102,7 +90,6 @@ class CmdVelBridge(Node):
         except (OSError, RuntimeError) as exc:
             self.link_ready = False
             self.target = self.ZERO
-            self.output = self.ZERO
             # A new socket keeps a late ACK from the failed exchange
             # from being mistaken for the ACK to the next zero command.
             self.close_socket()
